@@ -1,0 +1,13 @@
+services:
+  spray-dryer-ai:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      - SPRAY_DRYER_MODEL_DIR=/app/assets
+      - SPRAY_DRYER_DATA_DIR=/app/assets
+      - SPRAY_DRYER_DB_PATH=/app/data/spray_dryer.db
+    volumes:
+      - ./assets:/app/assets:ro
+      - ./data:/app/data
+    restart: unless-stopped

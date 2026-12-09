@@ -1,0 +1,44 @@
+# Python bytecode and virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.Python
+build/
+dist/
+.venv/
+venv/
+env/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Environment variables and secrets
+.env
+.env.*
+
+# Runtime databases and logs
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.log
+
+# Runtime generated/uploaded ML models and uploaded datasets
+# (Directories are auto-created by backend/config.py; soft-sensor bundle auto-builds at startup)
+backend/uploaded_models/
+backend/uploaded_data/
+
+# External proprietary/large ML binaries & source plant Excel assets (if placed locally in ./assets or ./data)
+assets/
+data/
+*.pkl
+*.joblib
+
+# Local archive bundles & OS/IDE metadata
+*.zip
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
