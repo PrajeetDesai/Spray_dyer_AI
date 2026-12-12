@@ -11,7 +11,7 @@ from dash import dcc, html
 from ..config import CANONICAL_PARAMETERS, DATASET_SPECS, MODEL_SPECS
 from ..db import get_dashboard_summary
 from ..golden_batch import AIR_INLET_MEDIAN, GOLDEN_PROFILES, SAFETY_DISCLAIMER, evaluate_golden_batch
-from ..ml_service import extract_canonical_row, load_dataset_dataframe, model_registry
+from ..ml_service import extract_canonical_row, get_dataset_dropdown_options, load_dataset_dataframe, model_registry
 from .components import (
     hero_banner,
     kpi_card,
@@ -23,7 +23,6 @@ from .components import (
 )
 from ..drift_service import analyze_sensor_drift
 from ..soft_sensor_service import PROCESS_PARAMS as SOFT_PROCESS_PARAMS, soft_sensor_registry
-import plotly.graph_objects as go
 
 
 def _clean_scan_label(run_name: str | None) -> str:
@@ -600,8 +599,20 @@ def render_prediction_page() -> html.Div:
                                                 className="d-flex flex-wrap justify-content-between align-items-center gap-2 p-3 rounded-4 mb-3",
                                                 style={"border": "1px solid var(--border-subtle)", "background": "var(--card-bg-soft)"},
                                                 children=[
-                                                    html.Div(id="pred-sample-meta", children="Click Load Real Historical Row to populate verified data.", className="small"),
-                                                    dbc.Button("Load Real Historical Row", id="pred-load-sample-btn", size="sm", color="secondary", outline=True, className="rounded-pill px-3 fw-semibold"),
+                                                    html.Div(id="pred-sample-meta", children="Select any built-in or uploaded dataset row to populate inputs.", className="small"),
+                                                    html.Div(
+                                                        className="d-flex flex-wrap align-items-center gap-2",
+                                                        children=[
+                                                            dbc.Select(
+                                                                id="pred-sample-source",
+                                                                options=[{"label": "Auto (Model Default)", "value": "auto"}] + get_dataset_dropdown_options(reference_mode=False),
+                                                                value="auto",
+                                                                size="sm",
+                                                                style={"minWidth": "210px", "maxWidth": "270px"},
+                                                            ),
+                                                            dbc.Button("Load Real Historical Row", id="pred-load-sample-btn", size="sm", color="secondary", outline=True, className="rounded-pill px-3 fw-semibold"),
+                                                        ],
+                                                    ),
                                                 ],
                                             ),
                                             dbc.Row(id="pred-inputs-grid", className="g-3", children=build_feature_inputs("moisture_Dataset2")),
@@ -723,11 +734,7 @@ def render_anomaly_page() -> html.Div:
                                         html.Label("Source Dataset", className="small fw-semibold"),
                                         dbc.Select(
                                             id="anom-target-ds",
-                                            options=[
-                                                {"label": "Dataset 1 (2,391 rows)", "value": "dataset1"},
-                                                {"label": "Dataset 2 (1,488 rows)", "value": "dataset2"},
-                                                {"label": "Combined Dataset (3,879 rows)", "value": "combined"},
-                                            ],
+                                            options=get_dataset_dropdown_options(reference_mode=False),
                                             value="dataset2",
                                         ),
                                     ],
@@ -738,11 +745,7 @@ def render_anomaly_page() -> html.Div:
                                         html.Label("Reference Baseline", className="small fw-semibold"),
                                         dbc.Select(
                                             id="anom-ref-ds",
-                                            options=[
-                                                {"label": "Combined Historical Baseline", "value": "combined"},
-                                                {"label": "Dataset 1 Baseline", "value": "dataset1"},
-                                                {"label": "Dataset 2 Baseline", "value": "dataset2"},
-                                            ],
+                                            options=get_dataset_dropdown_options(reference_mode=True),
                                             value="combined",
                                         ),
                                     ],
@@ -840,9 +843,17 @@ def render_golden_batch_page(theme: str = "light") -> html.Div:
                 ],
             ),
             html.Div(
-                className="p-3 rounded-4 d-flex flex-wrap gap-2",
+                className="p-3 rounded-4 d-flex flex-wrap align-items-center gap-2",
                 style={"background": "var(--card-bg)", "border": "1px solid var(--border-glass)", "boxShadow": "var(--shadow-card)"},
                 children=[
+                    dbc.Select(
+                        id="gb-dataset-select",
+                        options=get_dataset_dropdown_options(reference_mode=False),
+                        value="dataset2",
+                        size="sm",
+                        style={"maxWidth": "280px"},
+                    ),
+                    dbc.Button("Load Selected Dataset Row", id="gb-sample-custom-btn", size="sm", color="primary", outline=True, className="rounded-pill px-3 fw-semibold"),
                     dbc.Button("Load Dataset 1 Sample", id="gb-sample-ds1", size="sm", color="secondary", outline=True, className="rounded-pill px-3"),
                     dbc.Button("Load Dataset 2 Sample", id="gb-sample-ds2", size="sm", color="secondary", outline=True, className="rounded-pill px-3"),
                     dbc.Button("Load Economic Targets", id="gb-target-econ", size="sm", color="primary", outline=True, className="rounded-pill px-3"),
@@ -1159,11 +1170,7 @@ def render_drift_page(theme: str = "light") -> html.Div:
                                         html.Label("Target Sequence", className="small fw-semibold"),
                                         dbc.Select(
                                             id="drift-target-ds",
-                                            options=[
-                                                {"label": "Dataset 2 (1,488 rows)", "value": "dataset2"},
-                                                {"label": "Dataset 1 (2,391 rows)", "value": "dataset1"},
-                                                {"label": "Combined Dataset (3,879 rows)", "value": "combined"},
-                                            ],
+                                            options=get_dataset_dropdown_options(reference_mode=False),
                                             value="dataset2",
                                         ),
                                     ],
@@ -1174,11 +1181,7 @@ def render_drift_page(theme: str = "light") -> html.Div:
                                         html.Label("Reference Baseline", className="small fw-semibold"),
                                         dbc.Select(
                                             id="drift-ref-ds",
-                                            options=[
-                                                {"label": "Combined Historical Baseline", "value": "combined"},
-                                                {"label": "Dataset 1 Baseline", "value": "dataset1"},
-                                                {"label": "Dataset 2 Baseline", "value": "dataset2"},
-                                            ],
+                                            options=get_dataset_dropdown_options(reference_mode=True),
                                             value="combined",
                                         ),
                                     ],

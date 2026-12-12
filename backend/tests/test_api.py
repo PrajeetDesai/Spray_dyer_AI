@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT_DIR))
 
-from backend.config import DATA_DIR, DATASET_SPECS  # noqa: E402
+from backend.config import DATA_DIR, DATASET_SPECS, UPLOAD_DATA_DIR  # noqa: E402
 
 
 def _free_port() -> int:
@@ -118,7 +118,7 @@ def run_all_tests() -> None:
             )
             assert code == 200, f"{model_id} failed: {raw}"
             pdata = json.loads(raw.decode("utf-8"))
-            assert pdata["model_origin"] == "original_saved"
+            assert pdata["model_origin"] in {"original_saved", "newly_trained", "uploaded_saved"}
             assert 1.5 <= pdata["prediction"]["predicted_moisture"] <= 7.0
             conf = pdata["prediction"]["confidence"]
             assert conf["ci_95_half"] >= 0 and conf["ci_lower"] <= pdata["prediction"]["predicted_moisture"] <= conf["ci_upper"]
@@ -159,8 +159,24 @@ def run_all_tests() -> None:
         assert code == 200, raw
         bdata = json.loads(raw.decode("utf-8"))
         assert bdata["predicted_count"] == 1488
+        assert bdata["uploaded_dataset_id"] == "upload:dataset_moisture2"
         assert bdata["batch_metrics"]["mae"] < 0.2
         assert bdata["batch_metrics"]["avg_ci_95_half"] >= 0
+
+        # Verify uploaded dataset appears dynamically in /api/datasets & runs in Anomaly and Drift APIs
+        code, raw = _req(f"{base}/api/datasets")
+        assert code == 200, raw
+        ds_list = json.loads(raw.decode("utf-8"))["datasets"]
+        up_entry = next((d for d in ds_list if d["dataset_id"] == "upload:dataset_moisture2"), None)
+        assert up_entry is not None and up_entry["is_uploaded"] is True and up_entry["records"] == 1488
+
+        code, raw = _req(f"{base}/api/anomaly/analyze-dataset?dataset_id=upload:dataset_moisture2&reference_dataset=combined", method="POST")
+        assert code == 200, raw
+        assert json.loads(raw.decode("utf-8"))["summary"]["total_records"] == 1488
+
+        code, raw = _req(f"{base}/api/ai/drift/analyze?dataset_id=upload:dataset_moisture2&reference_dataset=combined", method="POST")
+        assert code == 200, raw
+        assert json.loads(raw.decode("utf-8"))["summary"]["monitored_sensors"] >= 20
 
         # Early Sensor Drift Warning (EWMA SPC)
         code, raw = _req(
@@ -238,6 +254,9 @@ def run_all_tests() -> None:
             proc.kill()
         if test_db.exists():
             test_db.unlink()
+        test_up = UPLOAD_DATA_DIR / "up_dataset_moisture2.xlsx"
+        if test_up.exists():
+            test_up.unlink()
 
 
 if __name__ == "__main__":

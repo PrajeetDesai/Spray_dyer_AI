@@ -77,8 +77,74 @@ def init_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_pred_created_at ON prediction_history(created_at DESC);
             CREATE INDEX IF NOT EXISTS idx_pred_model ON prediction_history(model_id);
             CREATE INDEX IF NOT EXISTS idx_pred_batch ON prediction_history(batch_id);
+
+            CREATE TABLE IF NOT EXISTS uploaded_datasets (
+                dataset_id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                filename TEXT NOT NULL,
+                stored_path TEXT NOT NULL,
+                row_count INTEGER NOT NULL,
+                column_count INTEGER NOT NULL,
+                has_actual_moisture INTEGER DEFAULT 0,
+                created_by TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
             """
         )
+
+
+def save_uploaded_dataset_meta(meta: dict[str, Any]) -> None:
+    """Persist or update metadata for a user-uploaded Excel/CSV dataset."""
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO uploaded_datasets (
+                dataset_id, name, filename, stored_path,
+                row_count, column_count, has_actual_moisture, created_by, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(dataset_id) DO UPDATE SET
+                name = excluded.name,
+                filename = excluded.filename,
+                stored_path = excluded.stored_path,
+                row_count = excluded.row_count,
+                column_count = excluded.column_count,
+                has_actual_moisture = excluded.has_actual_moisture,
+                created_by = excluded.created_by,
+                created_at = excluded.created_at
+            """,
+            (
+                meta["dataset_id"],
+                meta["name"],
+                meta["filename"],
+                meta["stored_path"],
+                int(meta["row_count"]),
+                int(meta["column_count"]),
+                1 if meta.get("has_actual_moisture") else 0,
+                meta.get("created_by") or "operator_session",
+                meta.get("created_at") or utc_now_iso(),
+            ),
+        )
+
+
+def get_uploaded_dataset_meta(dataset_id: str) -> dict[str, Any] | None:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM uploaded_datasets WHERE dataset_id = ?", (dataset_id,)).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        d["has_actual_moisture"] = bool(d["has_actual_moisture"])
+        return d
+
+
+def list_uploaded_datasets() -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute("SELECT * FROM uploaded_datasets ORDER BY created_at DESC").fetchall()
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        d = dict(r)
+        d["has_actual_moisture"] = bool(d["has_actual_moisture"])
+        out.append(d)
+    return out
 
 
 def save_prediction_records(records: list[dict[str, Any]]) -> list[int]:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import logging
+import re
 import threading
 import warnings
 from datetime import datetime, timezone
@@ -31,6 +32,7 @@ from .config import (
     UPLOAD_DATA_DIR,
     UPLOAD_MODEL_DIR,
 )
+from .db import get_uploaded_dataset_meta, list_uploaded_datasets, save_uploaded_dataset_meta
 
 logger = logging.getLogger("spray_dryer.ml")
 
@@ -97,7 +99,146 @@ def resolve_dataset_path(dataset_id: str) -> Path | None:
     return None
 
 
+def _read_tabular_bytes(filename: str, content: bytes) -> pd.DataFrame:
+    lower = (filename or "").lower()
+    if lower.endswith(".csv"):
+        df = pd.read_csv(io.BytesIO(content))
+    elif lower.endswith((".xlsx", ".xls")):
+        df = pd.read_excel(io.BytesIO(content))
+    else:
+        raise ValueError("Unsupported file format. Please upload a .xlsx, .xls, or .csv file.")
+    if df.empty:
+        raise ValueError("Uploaded file contains 0 data rows.")
+    return df
+
+
+def register_uploaded_dataset(filename: str, content: bytes, created_by: str = "operator_session") -> dict[str, Any]:
+    """Persist an uploaded .xlsx/.xls/.csv dataset to UPLOAD_DATA_DIR & SQLite so all pages can select it."""
+    clean_name = Path(filename or "upload.xlsx").name
+    df = _read_tabular_bytes(clean_name, content)
+    stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", Path(clean_name).stem).strip("_").lower()[:48] or "dataset"
+    ext = Path(clean_name).suffix.lower() or ".xlsx"
+    dataset_id = f"upload:{stem}"
+
+    UPLOAD_DATA_DIR.mkdir(parents=True, exist_ok=True)
+    stored_path = UPLOAD_DATA_DIR / f"up_{stem}{ext}"
+    stored_path.write_bytes(content)
+
+    has_moisture = any(str(c).strip().lower() in ("moisture (%)", "moisture", "actual_moisture", "actual moisture") for c in df.columns)
+    meta = {
+        "dataset_id": dataset_id,
+        "name": f"Uploaded · {clean_name}",
+        "filename": clean_name,
+        "stored_path": str(stored_path),
+        "row_count": int(len(df)),
+        "column_count": int(len(df.columns)),
+        "has_actual_moisture": has_moisture,
+        "created_by": created_by,
+    }
+    save_uploaded_dataset_meta(meta)
+
+    with _DATASET_LOCK:
+        _DATASET_CACHE.pop(dataset_id, None)
+
+    return {
+        **meta,
+        "records": int(len(df)),
+        "columns": int(len(df.columns)),
+        "is_uploaded": True,
+    }
+
+
+def list_all_datasets() -> list[dict[str, Any]]:
+    """Return all uploaded datasets followed by built-in datasets in UI display order."""
+    items: list[dict[str, Any]] = []
+    for u in list_uploaded_datasets():
+        p = Path(u["stored_path"])
+        if not p.exists():
+            continue
+        items.append(
+            {
+                "dataset_id": u["dataset_id"],
+                "name": u["name"],
+                "filename": u["filename"],
+                "records": int(u["row_count"]),
+                "columns": int(u["column_count"]),
+                "has_actual_moisture": bool(u["has_actual_moisture"]),
+                "created_at": u["created_at"],
+                "is_uploaded": True,
+            }
+        )
+
+    for ds_id in ("dataset2", "dataset1", "combined"):
+        spec = DATASET_SPECS[ds_id]
+        items.append(
+            {
+                "dataset_id": ds_id,
+                "name": spec["name"],
+                "filename": spec["filename"],
+                "records": spec["expected_records"],
+                "columns": spec["expected_columns"],
+                "has_actual_moisture": True,
+                "is_uploaded": False,
+            }
+        )
+    return items
+
+
+def _short_ds_name(filename: str, max_len: int = 22) -> str:
+    if len(filename) <= max_len:
+        return filename
+    keep_start = max_len - 10
+    return f"{filename[:keep_start]}…{filename[-9:]}"
+
+
+def get_dataset_dropdown_options(reference_mode: bool = False) -> list[dict[str, str]]:
+    """Build dropdown options pairing built-in datasets with any user-uploaded spreadsheets."""
+    all_ds = list_all_datasets()
+    uploaded = [d for d in all_ds if d["is_uploaded"]]
+    if reference_mode:
+        opts = [
+            {"label": "Combined Historical Baseline", "value": "combined"},
+            {"label": "Dataset 1 Baseline", "value": "dataset1"},
+            {"label": "Dataset 2 Baseline", "value": "dataset2"},
+        ]
+        for d in uploaded:
+            opts.append({"label": f"Uploaded: {_short_ds_name(d['filename'])} ({d['records']:,})", "value": d["dataset_id"]})
+        return opts
+
+    opts = [{"label": f"Uploaded: {_short_ds_name(d['filename'])} ({d['records']:,})", "value": d["dataset_id"]} for d in uploaded]
+    for d in all_ds:
+        if not d["is_uploaded"]:
+            opts.append({"label": f"{d['name']} ({d['records']:,} rows)", "value": d["dataset_id"]})
+    return opts
+
+
 def load_dataset_dataframe(dataset_id: str) -> tuple[pd.DataFrame, dict[str, Any]]:
+    if dataset_id.startswith("upload:"):
+        up_meta = get_uploaded_dataset_meta(dataset_id)
+        if not up_meta:
+            raise ValueError(f"Uploaded dataset '{dataset_id}' was not found.")
+        path = Path(up_meta["stored_path"])
+        if not path.exists():
+            raise FileNotFoundError(f"Uploaded dataset file '{up_meta['filename']}' no longer exists on disk.")
+        mtime = path.stat().st_mtime
+        with _DATASET_LOCK:
+            cached = _DATASET_CACHE.get(dataset_id)
+            if cached and cached[0] == str(path) and cached[1] == mtime:
+                return cached[2], cached[3]
+            df = pd.read_csv(path) if path.suffix.lower() == ".csv" else pd.read_excel(path)
+            meta = {
+                "dataset_id": dataset_id,
+                "name": up_meta["name"],
+                "filename": up_meta["filename"],
+                "records": int(len(df)),
+                "columns": int(len(df.columns)),
+                "expected_records": int(len(df)),
+                "expected_columns": int(len(df.columns)),
+                "is_uploaded": True,
+            }
+            _DATASET_CACHE[dataset_id] = (str(path), mtime, df, meta)
+            return df, meta
+
     spec = DATASET_SPECS.get(dataset_id)
     if not spec:
         raise ValueError(f"Unknown dataset_id: {dataset_id}")
@@ -122,6 +263,7 @@ def load_dataset_dataframe(dataset_id: str) -> tuple[pd.DataFrame, dict[str, Any
             "columns": int(len(df.columns)),
             "expected_records": spec["expected_records"],
             "expected_columns": spec["expected_columns"],
+            "is_uploaded": False,
         }
         _DATASET_CACHE[dataset_id] = (str(path), mtime, df, meta)
         return df, meta
@@ -685,16 +827,7 @@ def generate_input_template(model_id: str, file_format: str = "xlsx") -> tuple[b
 
 
 def parse_uploaded_tabular_file(filename: str, content: bytes) -> list[dict[str, Any]]:
-    lower = filename.lower()
-    if lower.endswith(".csv"):
-        df = pd.read_csv(io.BytesIO(content))
-    elif lower.endswith((".xlsx", ".xls")):
-        df = pd.read_excel(io.BytesIO(content))
-    else:
-        raise ValueError("Unsupported file format. Please upload a .xlsx, .xls, or .csv file.")
-
-    if df.empty:
-        raise ValueError("Uploaded file contains 0 data rows.")
+    df = _read_tabular_bytes(filename, content)
     df = df.where(pd.notna(df), None)
     return df.to_dict(orient="records")
 

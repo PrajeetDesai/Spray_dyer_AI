@@ -9,7 +9,7 @@ from dash import dcc, html
 
 from ..config import CANONICAL_PARAMETERS
 from ..db import list_prediction_history
-from ..ml_service import model_registry
+from ..ml_service import get_dataset_dropdown_options, list_all_datasets, model_registry
 from .components import hero_banner, plotly_layout_theme, section_card, status_badge
 
 
@@ -181,8 +181,8 @@ def render_model_performance_page(theme: str = "light", selected_model: str = "m
                 ],
             ),
             section_card(
-                "Model Setup & Combined-Dataset Training",
-                "Train a fresh ExtraTreesRegressor directly from the Combined Dataset",
+                "Model Setup & Dataset Training",
+                "Train a fresh ExtraTreesRegressor directly from any historical or uploaded dataset",
                 html.Div(
                     className="d-flex flex-wrap align-items-center gap-2",
                     children=[
@@ -194,9 +194,15 @@ def render_model_performance_page(theme: str = "light", selected_model: str = "m
                                 {"label": "moisture_DatasetAll", "value": "moisture_DatasetAll"},
                             ],
                             value=active_ev["model_id"],
-                            style={"maxWidth": "240px"},
+                            style={"maxWidth": "220px"},
                         ),
-                        dbc.Button("Train Selected Model on Combined Dataset", id="perf-train-btn", className="sdp-btn-aurora px-3"),
+                        dbc.Select(
+                            id="perf-train-ds",
+                            options=get_dataset_dropdown_options(reference_mode=False),
+                            value="combined",
+                            style={"maxWidth": "280px"},
+                        ),
+                        dbc.Button("Train Selected Model", id="perf-train-btn", className="sdp-btn-aurora px-3"),
                         dcc.Loading(html.Div(id="perf-train-status", className="small ms-2")),
                     ],
                 ),
@@ -204,6 +210,16 @@ def render_model_performance_page(theme: str = "light", selected_model: str = "m
             ),
         ],
     )
+
+
+def build_registered_datasets_strip() -> list[Any]:
+    return [
+        status_badge(
+            "cyan" if d["is_uploaded"] else "indigo",
+            f"{d['name']} ({d['records']:,} rows)",
+        )
+        for d in list_all_datasets()
+    ]
 
 
 def render_data_upload_page() -> html.Div:
@@ -280,6 +296,14 @@ def render_data_upload_page() -> html.Div:
                                     html.Div("Processes Moisture Prediction + Golden Batch + IQR/Isolation Forest", className="small text-muted"),
                                 ]
                             ),
+                        ),
+                        html.Div(
+                            className="p-3 rounded-4",
+                            style={"border": "1px solid var(--border-subtle)", "background": "var(--card-bg-soft)"},
+                            children=[
+                                html.Div("Available Datasets Across Studio (Built-in & Uploaded)", className="small fw-semibold mb-2"),
+                                html.Div(id="up-dataset-strip", className="d-flex flex-wrap gap-2", children=build_registered_datasets_strip()),
+                            ],
                         ),
                         dcc.Loading(html.Div(id="up-result-area")),
                     ],

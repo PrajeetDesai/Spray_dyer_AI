@@ -53,6 +53,17 @@ def _compute_iqr_bounds(ref_df: pd.DataFrame) -> dict[str, dict[str, float]]:
     return iqr_bounds
 
 
+def invalidate_anomaly_cache(dataset_id: str | None = None) -> None:
+    """Clear cached reference baselines/IsolationForest models when an uploaded dataset updates."""
+    if not dataset_id:
+        _REF_DF_CACHE.clear()
+        _IFOREST_CACHE.clear()
+    else:
+        _REF_DF_CACHE.pop(dataset_id, None)
+        for k in [key for key in _IFOREST_CACHE if key[0] == dataset_id]:
+            _IFOREST_CACHE.pop(k, None)
+
+
 def _get_reference_baseline(reference_dataset: str, fallback_df: pd.DataFrame) -> tuple[pd.DataFrame, str, dict[str, dict[str, float]]]:
     if reference_dataset in _REF_DF_CACHE:
         return _REF_DF_CACHE[reference_dataset]
@@ -60,7 +71,8 @@ def _get_reference_baseline(reference_dataset: str, fallback_df: pd.DataFrame) -
         ref_raw_df, ref_meta = load_dataset_dataframe(reference_dataset)
         ref_records = [extract_canonical_row(r) for r in ref_raw_df.to_dict(orient="records")]
         ref_df = pd.DataFrame(ref_records)
-        ref_source_label = f"{ref_meta['name']} ({ref_meta['records']} historical rows)"
+        kind_lbl = "uploaded rows" if ref_meta.get("is_uploaded") else "historical rows"
+        ref_source_label = f"{ref_meta['name']} ({ref_meta['records']} {kind_lbl})"
         bounds = _compute_iqr_bounds(ref_df)
         _REF_DF_CACHE[reference_dataset] = (ref_df, ref_source_label, bounds)
         return ref_df, ref_source_label, bounds

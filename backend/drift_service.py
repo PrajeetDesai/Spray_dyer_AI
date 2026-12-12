@@ -46,6 +46,15 @@ _DRIFT_LOCK = threading.RLock()
 _REF_STATS_CACHE: dict[str, tuple[str, dict[str, dict[str, float]]]] = {}
 
 
+def invalidate_drift_cache(dataset_id: str | None = None) -> None:
+    """Drop cached EWMA baseline stats when an uploaded reference dataset is updated."""
+    with _DRIFT_LOCK:
+        if not dataset_id:
+            _REF_STATS_CACHE.clear()
+        else:
+            _REF_STATS_CACHE.pop(dataset_id, None)
+
+
 def _get_reference_stats(reference_dataset: str) -> tuple[str, dict[str, dict[str, float]]]:
     with _DRIFT_LOCK:
         if reference_dataset in _REF_STATS_CACHE:

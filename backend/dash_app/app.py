@@ -13,18 +13,20 @@ import pandas as pd
 import plotly.graph_objects as go
 from dash import ALL, Input, Output, State, ctx, dcc, html, no_update
 
-from ..anomaly_service import run_anomaly_detection
+from ..anomaly_service import invalidate_anomaly_cache, run_anomaly_detection
 from ..config import CANONICAL_PARAMETERS, MODEL_SPECS, STATIC_DIR, TARGET_COLUMN
 from ..db import list_prediction_history, save_anomaly_run, save_prediction_records
-from ..drift_service import analyze_sensor_drift
+from ..drift_service import analyze_sensor_drift, invalidate_drift_cache
 from ..golden_batch import GOLDEN_PROFILES, evaluate_golden_batch
 from ..ml_service import (
     extract_actual_moisture,
     extract_canonical_row,
     extract_timestamp,
+    get_dataset_dropdown_options,
     load_dataset_dataframe,
     model_registry,
     parse_uploaded_tabular_file,
+    register_uploaded_dataset,
 )
 from ..soft_sensor_service import soft_sensor_registry
 from .components import NAV_ITEMS, kpi_card, plotly_layout_theme, section_card, status_badge
@@ -42,6 +44,7 @@ from .pages_core import (
 )
 from .pages_extra import (
     build_history_table,
+    build_registered_datasets_strip,
     render_data_upload_page,
     render_history_page,
     render_model_performance_page,
@@ -62,6 +65,16 @@ def invalidate_page_cache(pages: list[str] | None = None) -> None:
         else:
             for k in [key for key in _PAGE_CACHE if key[0] in pages]:
                 _PAGE_CACHE.pop(k, None)
+
+
+def _sync_uploaded_dataset(filename: str, raw_bytes: bytes, exclude_page: str | None = None) -> tuple[dict[str, Any], list[str]]:
+    """Persist an uploaded dataset and mark dependent UI pages stale so dropdowns refresh."""
+    reg = register_uploaded_dataset(filename, raw_bytes, created_by="operator_session")
+    invalidate_anomaly_cache(reg["dataset_id"])
+    invalidate_drift_cache(reg["dataset_id"])
+    stale = [p for p in PAGE_IDS if p not in ("guide", exclude_page)]
+    invalidate_page_cache(stale)
+    return reg, stale
 
 
 def get_cached_page(page_id: str, theme: str = "light") -> Any:
@@ -451,9 +464,10 @@ def create_dash_app() -> dash.Dash:
         Output("pred-actual-moisture", "value"),
         Input("pred-model-select", "value"),
         Input("pred-load-sample-btn", "n_clicks"),
+        State("pred-sample-source", "value"),
         prevent_initial_call=True,
     )
-    def update_prediction_inputs(model_id: str, n_sample: int | None):
+    def update_prediction_inputs(model_id: str, n_sample: int | None, sample_source: str | None):
         spec = MODEL_SPECS[model_id]
         lab_msg = (
             f"Lab Dependency: {spec['filename']} requires BD and Wettability values."
@@ -465,24 +479,25 @@ def create_dash_app() -> dash.Dash:
         csv_href = f"/api/template?model_id={model_id}&file_format=csv"
 
         vals: dict[str, Any] = {}
-        meta_text = "Click Load Real Historical Row to populate verified data."
+        meta_text = "Select any built-in or uploaded dataset row to populate inputs."
         actual_val = None
 
         if ctx.triggered_id == "pred-load-sample-btn" and n_sample:
-            ds_id = spec["dataset_id"]
+            ds_id = spec["dataset_id"] if not sample_source or sample_source == "auto" else sample_source
             df, ds_meta = load_dataset_dataframe(ds_id)
             idx = (n_sample * 17) % len(df)
             raw = df.iloc[idx].where(pd.notna(df.iloc[idx]), None).to_dict()
             vals = extract_canonical_row(raw)
             actual_val = extract_actual_moisture(raw)
             ts = extract_timestamp(raw)
-            meta_text = f"Loaded real row #{idx + 1} from {ds_meta['name']} ({ts})"
+            meta_text = f"Loaded row #{idx + 1} from {ds_meta['name']} ({ts})"
 
         return build_feature_inputs(model_id, vals), lab_msg, xlsx_href, csv_href, meta_text, actual_val
 
     @app.callback(
         Output("pred-result-area", "children"),
         Output("store-stale-pages", "data", allow_duplicate=True),
+        Output("pred-sample-source", "options"),
         Input("pred-submit-single", "n_clicks"),
         Input("pred-batch-upload", "contents"),
         State("pred-batch-upload", "filename"),
@@ -568,9 +583,10 @@ def create_dash_app() -> dash.Dash:
                         ]
                     ),
                     {"ver": cur_ver + 1, "stale": ["dashboard", "history"]},
+                    no_update,
                 )
             except Exception as exc:
-                return dbc.Alert(str(exc), color="danger", className="mt-2 small rounded-4"), no_update
+                return dbc.Alert(str(exc), color="danger", className="mt-2 small rounded-4"), no_update, no_update
 
         if trig == "pred-batch-upload" and batch_contents:
             try:
@@ -578,6 +594,7 @@ def create_dash_app() -> dash.Dash:
                 raw_bytes = base64.b64decode(b64)
                 rows = parse_uploaded_tabular_file(batch_filename or "upload.xlsx", raw_bytes)
                 res = model_registry.predict_rows(model_id, rows)
+                reg, stale = _sync_uploaded_dataset(batch_filename or "upload.xlsx", raw_bytes, exclude_page="predict")
                 batch_id = f"BATCH-{uuid.uuid4().hex[:8].upper()}"
                 db_rows = []
                 for p in res["predictions"]:
@@ -601,29 +618,32 @@ def create_dash_app() -> dash.Dash:
                         }
                     )
                 save_prediction_records(db_rows)
-                invalidate_page_cache(["dashboard", "history"])
                 m = res["batch_metrics"]
                 avg_ci = round(sum(p["confidence"]["ci_95_half"] for p in res["predictions"]) / max(len(res["predictions"]), 1), 3)
                 msg = f"Batch {batch_id} ({batch_filename}): predicted {len(db_rows)} rows · Avg ±95% CI = ±{avg_ci:.3f}%."
                 if m:
                     msg += f" R²={m['r2']}, MAE={m['mae']}%, RMSE={m['rmse']}%."
-                return dbc.Alert(msg, color="success", className="mt-2 small rounded-4"), {"ver": cur_ver + 1, "stale": ["dashboard", "history"]}
+                msg += f" Dataset '{reg['filename']}' is now selectable in Anomalies, Drift AI, Golden & Models."
+                sample_opts = [{"label": "Auto (Model Default)", "value": "auto"}] + get_dataset_dropdown_options(reference_mode=False)
+                return dbc.Alert(msg, color="success", className="mt-2 small rounded-4"), {"ver": cur_ver + 1, "stale": stale}, sample_opts
             except Exception as exc:
-                return dbc.Alert(str(exc), color="danger", className="mt-2 small rounded-4"), no_update
+                return dbc.Alert(str(exc), color="danger", className="mt-2 small rounded-4"), no_update, no_update
 
-        return no_update, no_update
+        return no_update, no_update, no_update
 
     # Between-Lab SCADA Soft Sensor callbacks
     @app.callback(
         Output("soft-inputs-grid", "children"),
         Output("soft-sample-meta", "children"),
         Input("soft-load-sample-btn", "n_clicks"),
+        State("pred-sample-source", "value"),
         prevent_initial_call=True,
     )
-    def load_soft_sensor_sample(n_clicks: int | None):
+    def load_soft_sensor_sample(n_clicks: int | None, sample_source: str | None):
         if not n_clicks:
             return no_update, no_update
-        df, ds_meta = load_dataset_dataframe("dataset2")
+        ds_id = "dataset2" if not sample_source or sample_source == "auto" else sample_source
+        df, ds_meta = load_dataset_dataframe(ds_id)
         idx = (n_clicks * 29) % len(df)
         raw = df.iloc[idx].where(pd.notna(df.iloc[idx]), None).to_dict()
         vals = extract_canonical_row(raw)
@@ -676,6 +696,9 @@ def create_dash_app() -> dash.Dash:
     @app.callback(
         Output("anom-results-area", "children"),
         Output("store-stale-pages", "data", allow_duplicate=True),
+        Output("anom-target-ds", "options"),
+        Output("anom-target-ds", "value"),
+        Output("anom-ref-ds", "options"),
         Input("anom-scan-btn", "n_clicks"),
         Input("anom-upload", "contents"),
         State("anom-upload", "filename"),
@@ -690,17 +713,26 @@ def create_dash_app() -> dash.Dash:
         trig = ctx.triggered_id
         actor = "operator_session"
         cur_ver = int((stale_state or {}).get("ver", 0))
+        target_opts = no_update
+        target_val = no_update
+        ref_opts = no_update
+        stale_pages = ["dashboard"]
         try:
             if trig == "anom-upload" and up_contents:
                 _, b64 = up_contents.split(",", 1)
-                rows = parse_uploaded_tabular_file(up_name or "upload.xlsx", base64.b64decode(b64))
+                raw_bytes = base64.b64decode(b64)
+                rows = parse_uploaded_tabular_file(up_name or "upload.xlsx", raw_bytes)
+                reg, stale_pages = _sync_uploaded_dataset(up_name or "upload.xlsx", raw_bytes, exclude_page="anomaly")
+                target_opts = get_dataset_dropdown_options(reference_mode=False)
+                target_val = reg["dataset_id"]
+                ref_opts = get_dataset_dropdown_options(reference_mode=True)
                 run_name = f"Upload Scan ({up_name})"
                 src_type = "upload"
             else:
                 df, meta = load_dataset_dataframe(target_ds)
                 rows = df.where(pd.notna(df), None).to_dict(orient="records")
                 run_name = f"Dataset Scan ({meta['name']})"
-                src_type = "historical_dataset"
+                src_type = "uploaded_dataset" if meta.get("is_uploaded") else "historical_dataset"
 
             res = run_anomaly_detection(rows, reference_dataset=ref_ds, contamination=float(contamination or 0.05))
             s = res["summary"]
@@ -791,9 +823,9 @@ def create_dash_app() -> dash.Dash:
                     ),
                 ],
             )
-            return view, {"ver": cur_ver + 1, "stale": ["dashboard"]}
+            return view, {"ver": cur_ver + 1, "stale": stale_pages}, target_opts, target_val, ref_opts
         except Exception as exc:
-            return dbc.Alert(str(exc), color="danger", className="small rounded-4"), no_update
+            return dbc.Alert(str(exc), color="danger", className="small rounded-4"), no_update, no_update, no_update, no_update
 
     @app.callback(
         Output("anom-offset-store", "data"),
@@ -819,6 +851,10 @@ def create_dash_app() -> dash.Dash:
     @app.callback(
         Output("drift-res-store", "data"),
         Output("drift-results-area", "children"),
+        Output("drift-target-ds", "options"),
+        Output("drift-target-ds", "value"),
+        Output("drift-ref-ds", "options"),
+        Output("store-stale-pages", "data", allow_duplicate=True),
         Input("drift-scan-btn", "n_clicks"),
         Input("drift-upload", "contents"),
         State("drift-upload", "filename"),
@@ -827,20 +863,32 @@ def create_dash_app() -> dash.Dash:
         State("drift-window-slider", "value"),
         State("drift-lambda-slider", "value"),
         State("store-theme-cloud", "data"),
+        State("store-stale-pages", "data"),
         prevent_initial_call=True,
     )
-    def run_drift_scan(n_scan, up_contents, up_name, target_ds, ref_ds, window_size, ewma_lambda, theme):
+    def run_drift_scan(n_scan, up_contents, up_name, target_ds, ref_ds, window_size, ewma_lambda, theme, stale_state):
         trig = ctx.triggered_id
+        cur_ver = int((stale_state or {}).get("ver", 0))
         try:
             if trig == "drift-upload" and up_contents:
                 _, b64 = up_contents.split(",", 1)
-                rows = parse_uploaded_tabular_file(up_name or "drift_log.xlsx", base64.b64decode(b64))
+                raw_bytes = base64.b64decode(b64)
+                rows = parse_uploaded_tabular_file(up_name or "drift_log.xlsx", raw_bytes)
+                reg, stale_pages = _sync_uploaded_dataset(up_name or "drift_log.xlsx", raw_bytes, exclude_page="drift")
                 drift_res = analyze_sensor_drift(
                     reference_dataset=ref_ds or "combined",
                     window_size=int(window_size or 40),
                     ewma_lambda=float(ewma_lambda or 0.22),
                     raw_rows=rows,
                     source_label=f"Upload ({up_name})",
+                )
+                return (
+                    drift_res,
+                    build_drift_view(drift_res, theme or "light"),
+                    get_dataset_dropdown_options(reference_mode=False),
+                    reg["dataset_id"],
+                    get_dataset_dropdown_options(reference_mode=True),
+                    {"ver": cur_ver + 1, "stale": stale_pages},
                 )
             else:
                 drift_res = analyze_sensor_drift(
@@ -849,9 +897,9 @@ def create_dash_app() -> dash.Dash:
                     window_size=int(window_size or 40),
                     ewma_lambda=float(ewma_lambda or 0.22),
                 )
-            return drift_res, build_drift_view(drift_res, theme or "light")
+                return drift_res, build_drift_view(drift_res, theme or "light"), no_update, no_update, no_update, no_update
         except Exception as exc:
-            return no_update, dbc.Alert(str(exc), color="danger", className="small rounded-4")
+            return no_update, dbc.Alert(str(exc), color="danger", className="small rounded-4"), no_update, no_update, no_update, no_update
 
     @app.callback(
         Output("drift-ewma-graph", "figure"),
@@ -876,10 +924,12 @@ def create_dash_app() -> dash.Dash:
         Input("gb-sample-ds2", "n_clicks"),
         Input("gb-target-econ", "n_clicks"),
         Input("gb-target-max", "n_clicks"),
+        Input("gb-sample-custom-btn", "n_clicks"),
+        State("gb-dataset-select", "value"),
         State("gb-active-state", "data"),
         prevent_initial_call=True,
     )
-    def update_golden_batch(n1, n2, n3, n4, n5, n6, state_data):
+    def update_golden_batch(n1, n2, n3, n4, n5, n6, n_custom, custom_ds, state_data):
         trig = ctx.triggered_id
         feats = dict(state_data.get("features", {}))
         prof = state_data.get("profile_id", "economic")
@@ -889,6 +939,12 @@ def create_dash_app() -> dash.Dash:
             prof = "economic"
         elif trig == "gb-select-max":
             prof = "max_moisture"
+        elif trig == "gb-sample-custom-btn":
+            ds_id = custom_ds or "dataset2"
+            df, meta = load_dataset_dataframe(ds_id)
+            idx = ((n_custom or 1) * 13) % len(df)
+            feats = extract_canonical_row(df.iloc[idx].to_dict())
+            label = f"Selected Sample ({meta['name']} Row #{idx + 1})"
         elif trig == "gb-sample-ds1":
             df, meta = load_dataset_dataframe("dataset1")
             idx = ((n3 or 1) * 19) % len(df)
@@ -928,13 +984,14 @@ def create_dash_app() -> dash.Dash:
         Output("store-stale-pages", "data", allow_duplicate=True),
         Input("perf-train-btn", "n_clicks"),
         State("perf-train-model-id", "value"),
+        State("perf-train-ds", "value"),
         State("store-stale-pages", "data"),
         prevent_initial_call=True,
     )
-    def train_model_from_dash(n_clicks, model_id, stale_state):
+    def train_model_from_dash(n_clicks, model_id, train_ds, stale_state):
         cur_ver = int((stale_state or {}).get("ver", 0))
         try:
-            df, meta = load_dataset_dataframe("combined")
+            df, meta = load_dataset_dataframe(train_ds or "combined")
             res = model_registry.train_model_from_dataframe(model_id, df)
             m = res["test_metrics"]
             invalidate_page_cache(["dashboard", "performance"])
@@ -958,6 +1015,7 @@ def create_dash_app() -> dash.Dash:
     @app.callback(
         Output("up-result-area", "children"),
         Output("store-stale-pages", "data", allow_duplicate=True),
+        Output("up-dataset-strip", "children"),
         Input("up-file-upload", "contents"),
         State("up-file-upload", "filename"),
         State("up-model-id", "value"),
@@ -967,12 +1025,14 @@ def create_dash_app() -> dash.Dash:
     )
     def handle_upload_pipeline(contents, filename, model_id, profile_id, stale_state):
         if not contents:
-            return no_update, no_update
+            return no_update, no_update, no_update
         cur_ver = int((stale_state or {}).get("ver", 0))
         try:
             _, b64 = contents.split(",", 1)
-            rows = parse_uploaded_tabular_file(filename or "upload.xlsx", base64.b64decode(b64))
+            raw_bytes = base64.b64decode(b64)
+            rows = parse_uploaded_tabular_file(filename or "upload.xlsx", raw_bytes)
             res = model_registry.predict_rows(model_id, rows)
+            reg, stale = _sync_uploaded_dataset(filename or "upload.xlsx", raw_bytes, exclude_page="upload")
             actor = "operator_session"
             batch_id = f"BATCH-{uuid.uuid4().hex[:8].upper()}"
             db_rows = []
@@ -997,20 +1057,24 @@ def create_dash_app() -> dash.Dash:
                     }
                 )
             save_prediction_records(db_rows)
-            invalidate_page_cache(["dashboard", "history"])
             return (
                 dbc.Alert(
                     [
-                        html.Div(f"Processed {filename}: saved {len(db_rows)} predictions (Batch {batch_id}).", className="fw-bold"),
+                        html.Div(
+                            f"Processed {filename}: saved {len(db_rows)} predictions (Batch {batch_id}). "
+                            f"Registered '{reg['filename']}' — now selectable in Anomalies, Drift AI, Golden, Predict & Models.",
+                            className="fw-bold",
+                        ),
                         html.A("Export Results (.xlsx)", href="/api/history/export?file_format=xlsx", className="btn btn-sm btn-dark mt-2 rounded-pill px-3"),
                     ],
                     color="success",
                     className="small rounded-4",
                 ),
-                {"ver": cur_ver + 1, "stale": ["dashboard", "history"]},
+                {"ver": cur_ver + 1, "stale": stale},
+                build_registered_datasets_strip(),
             )
         except Exception as exc:
-            return dbc.Alert(str(exc), color="danger", className="small rounded-4"), no_update
+            return dbc.Alert(str(exc), color="danger", className="small rounded-4"), no_update, no_update
 
     @app.callback(
         Output("up-param-tbody", "children"),

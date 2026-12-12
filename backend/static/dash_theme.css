@@ -620,6 +620,10 @@ body {
 .form-select {
   appearance: none !important;
   -webkit-appearance: none !important;
+  max-width: 100% !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
 }
 
 .form-control:focus,

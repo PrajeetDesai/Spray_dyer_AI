@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .anomaly_service import run_anomaly_detection
+from .anomaly_service import invalidate_anomaly_cache, run_anomaly_detection
 from .config import (
     CANONICAL_PARAMETERS,
     DATASET_SPECS,
@@ -29,7 +29,7 @@ from .config import (
     UPLOAD_MODEL_DIR,
 )
 from .dash_app.app import create_dash_app, warm_dash_pages
-from .drift_service import analyze_sensor_drift
+from .drift_service import analyze_sensor_drift, invalidate_drift_cache
 from .db import (
     clear_prediction_history,
     get_dashboard_summary,
@@ -45,9 +45,11 @@ from .ml_service import (
     extract_canonical_row,
     extract_timestamp,
     generate_input_template,
+    list_all_datasets,
     load_dataset_dataframe,
     model_registry,
     parse_uploaded_tabular_file,
+    register_uploaded_dataset,
 )
 from .soft_sensor_service import soft_sensor_registry
 
@@ -157,11 +159,17 @@ def get_metadata() -> dict[str, Any]:
         "target_column": TARGET_COLUMN,
         "models": model_registry.get_models_status(),
         "datasets": datasets_meta,
+        "uploaded_datasets": [d for d in list_all_datasets() if d["is_uploaded"]],
         "golden_windows": GOLDEN_OPERATING_WINDOWS,
         "air_inlet_median": AIR_INLET_MEDIAN,
         "golden_profiles": list(GOLDEN_PROFILES.values()),
         "golden_disclaimer": SAFETY_DISCLAIMER,
     }
+
+
+@app.get("/api/datasets")
+def get_all_datasets() -> dict[str, Any]:
+    return {"datasets": list_all_datasets()}
 
 
 @app.get("/api/dashboard")
@@ -291,6 +299,9 @@ async def predict_batch(
     try:
         rows = parse_uploaded_tabular_file(file.filename or "upload.xlsx", content)
         res = model_registry.predict_rows(model_id, rows)
+        reg = register_uploaded_dataset(file.filename or "upload.xlsx", content, created_by="operator_session")
+        invalidate_anomaly_cache(reg["dataset_id"])
+        invalidate_drift_cache(reg["dataset_id"])
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -365,6 +376,7 @@ async def predict_batch(
 
     return {
         "batch_id": batch_id,
+        "uploaded_dataset_id": reg["dataset_id"],
         "filename": file.filename,
         "model_id": res["model_id"],
         "model_name": res["model_name"],
@@ -425,6 +437,9 @@ async def analyze_uploaded_file(
     content = await file.read()
     try:
         rows = parse_uploaded_tabular_file(file.filename or "upload.xlsx", content)
+        reg = register_uploaded_dataset(file.filename or "upload.xlsx", content, created_by="operator_session")
+        invalidate_anomaly_cache(reg["dataset_id"])
+        invalidate_drift_cache(reg["dataset_id"])
         result = run_anomaly_detection(rows, reference_dataset=reference_dataset, contamination=contamination)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -601,13 +616,17 @@ async def ai_analyze_drift_upload(
     content = await file.read()
     try:
         rows = parse_uploaded_tabular_file(file.filename or "upload.xlsx", content)
-        return analyze_sensor_drift(
+        reg = register_uploaded_dataset(file.filename or "upload.xlsx", content, created_by="operator_session")
+        invalidate_anomaly_cache(reg["dataset_id"])
+        invalidate_drift_cache(reg["dataset_id"])
+        drift_out = analyze_sensor_drift(
             reference_dataset=reference_dataset,
             window_size=window_size,
             ewma_lambda=ewma_lambda,
             raw_rows=rows,
             source_label=f"Upload ({file.filename})",
         )
+        return {**drift_out, "uploaded_dataset_id": reg["dataset_id"]}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
