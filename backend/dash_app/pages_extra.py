@@ -21,8 +21,8 @@ def render_model_performance_page(theme: str = "light", selected_model: str = "m
         active_ev = next((e for e in evals if e.get("available")), evals[0])
 
     is_dark = theme == "dark"
-    emerald = "#34D399" if is_dark else "#059669"
-    indigo = "#818CF8" if is_dark else "#4F46E5"
+    actual_col = "#E7D8C9" if is_dark else "#1C1917"
+    indigo = "#F48C16" if is_dark else "#BC4A0F"
 
     # Historical IQR summary cards
     iqr_cols = [
@@ -111,7 +111,7 @@ def render_model_performance_page(theme: str = "light", selected_model: str = "m
                 "y": [s["actual"] for s in series],
                 "mode": "lines",
                 "name": "Actual (%)",
-                "line": {"color": emerald, "width": 2.4, "shape": "spline"},
+                "line": {"color": actual_col, "width": 2.4, "shape": "spline"},
             },
             {
                 "type": "scatter",
@@ -441,7 +441,7 @@ def render_user_guide_page(theme: str = "light") -> html.Div:
     is_dark = theme == "dark"
     shot_dir = "dark" if is_dark else "light"
     mode_badge_text = "Dark Mode Screenshots Active" if is_dark else "Light Mode Screenshots Active"
-    ios_share_svg = f"/static/illustrations/ios-safari-share-{shot_dir}.svg"
+    ios_share_svg = f"/static/illustrations/ios-safari-share-{shot_dir}.svg?v=4"
 
     web_steps = [
         ("1. Open Application URL", "Launch Chrome, Edge, or Safari and open the Spray Dryer AI URL."),
@@ -550,7 +550,7 @@ def render_user_guide_page(theme: str = "light") -> html.Div:
                                 ),
                             ],
                         ),
-                        dbc.Progress(id="guide-progress-bar", value=14, color="info", style={"height": "8px", "borderRadius": "999px"}),
+                        dbc.Progress(id="guide-progress-bar", value=14, color="warning", style={"height": "8px", "borderRadius": "999px"}),
                     ]
                 ),
                 sys_tag="Checklist",
@@ -582,9 +582,9 @@ def render_user_guide_page(theme: str = "light") -> html.Div:
                             dbc.Row(
                                 className="g-3",
                                 children=[
-                                    dbc.Col(md=4, children=html.Div([html.Div("Dashboard Overview", className="small fw-bold mb-2"), html.Div(html.Img(src=f"/static/screenshots/{shot_dir}/dashboard.png", className="w-100 rounded-3"), className="sdp-media-frame")])),
-                                    dbc.Col(md=4, children=html.Div([html.Div("Moisture Prediction", className="small fw-bold mb-2"), html.Div(html.Img(src=f"/static/screenshots/{shot_dir}/prediction.png", className="w-100 rounded-3"), className="sdp-media-frame")])),
-                                    dbc.Col(md=4, children=html.Div([html.Div("Anomaly Detection", className="small fw-bold mb-2"), html.Div(html.Img(src=f"/static/screenshots/{shot_dir}/anomaly.png", className="w-100 rounded-3"), className="sdp-media-frame")])),
+                                    dbc.Col(md=4, children=html.Div([html.Div("Dashboard Overview", className="small fw-bold mb-2"), html.Div(html.Img(src=f"/static/screenshots/{shot_dir}/dashboard.png?v=4", className="w-100 rounded-3"), className="sdp-media-frame")])),
+                                    dbc.Col(md=4, children=html.Div([html.Div("Moisture Prediction", className="small fw-bold mb-2"), html.Div(html.Img(src=f"/static/screenshots/{shot_dir}/prediction.png?v=4", className="w-100 rounded-3"), className="sdp-media-frame")])),
+                                    dbc.Col(md=4, children=html.Div([html.Div("Anomaly Detection", className="small fw-bold mb-2"), html.Div(html.Img(src=f"/static/screenshots/{shot_dir}/anomaly.png?v=4", className="w-100 rounded-3"), className="sdp-media-frame")])),
                                 ],
                             ),
                         ],
@@ -600,7 +600,7 @@ def render_user_guide_page(theme: str = "light") -> html.Div:
                                         md=8,
                                         children=[
                                             html.Ol([html.Li(s, className="small mb-2") for s in android_steps]),
-                                            html.Div("PWA Install: In Android Chrome, tap the ⋮ Menu → Install app / Add to Home screen to use Spray Dryer AI like a native Android app.", className="p-3 rounded-4 small bg-info bg-opacity-10 border border-info"),
+                                            html.Div("PWA Install: In Android Chrome, tap the ⋮ Menu → Install app / Add to Home screen to use Spray Dryer AI like a native Android app.", className="p-3 rounded-4 small sdp-notice-info fw-medium"),
                                         ],
                                     ),
                                     dbc.Col(
@@ -608,7 +608,7 @@ def render_user_guide_page(theme: str = "light") -> html.Div:
                                         children=html.Div(
                                             className="sdp-media-frame text-center",
                                             children=[
-                                                html.Img(src=f"/static/screenshots/{shot_dir}/mobile.png", className="w-100 rounded-3", style={"maxHeight": "340px", "objectFit": "contain"}),
+                                                html.Img(src=f"/static/screenshots/{shot_dir}/mobile.png?v=4", className="w-100 rounded-3", style={"maxHeight": "340px", "objectFit": "contain"}),
                                                 html.Div(f"Live Android Mobile View ({'Dark' if is_dark else 'Light'} Mode)", className="small text-muted mt-2 fw-semibold"),
                                             ],
                                         ),
@@ -672,7 +672,7 @@ def render_user_guide_page(theme: str = "light") -> html.Div:
                                                     [
                                                         html.Span(f"Step 4 & 5 · {'Dark' if is_dark else 'Light'} iOS View", className="sdp-eyebrow-pill mb-2"),
                                                         html.Div(
-                                                            html.Img(src=f"/static/screenshots/{shot_dir}/mobile.png", className="w-100 rounded-3", style={"maxHeight": "300px", "objectFit": "contain"}),
+                                                            html.Img(src=f"/static/screenshots/{shot_dir}/mobile.png?v=4", className="w-100 rounded-3", style={"maxHeight": "300px", "objectFit": "contain"}),
                                                             className="sdp-media-frame mb-3",
                                                         ),
                                                         html.Div("Predict, Scan & Export Reports", className="fw-bold small mb-1"),

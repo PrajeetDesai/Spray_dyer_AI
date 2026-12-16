@@ -11,7 +11,7 @@ from dash import dcc, html
 from ..config import CANONICAL_PARAMETERS, DATASET_SPECS, MODEL_SPECS
 from ..db import get_dashboard_summary
 from ..golden_batch import AIR_INLET_MEDIAN, GOLDEN_PROFILES, SAFETY_DISCLAIMER, evaluate_golden_batch
-from ..ml_service import extract_canonical_row, get_dataset_dropdown_options, load_dataset_dataframe, model_registry
+from ..ml_service import extract_canonical_row, get_dataset_dropdown_options, list_all_datasets, load_dataset_dataframe, model_registry
 from .components import (
     hero_banner,
     kpi_card,
@@ -29,8 +29,10 @@ def _clean_scan_label(run_name: str | None) -> str:
     if not run_name:
         return "Baseline ready"
     if run_name.startswith("Dataset Scan (") and run_name.endswith(")"):
-        return run_name[len("Dataset Scan (") : -1]
-    return run_name[:22]
+        run_name = run_name[len("Dataset Scan (") : -1]
+    if len(run_name) > 22:
+        return f"{run_name[:12]}…{run_name[-8:]}"
+    return run_name
 
 
 def render_dashboard(theme: str = "light") -> html.Div:
@@ -44,9 +46,13 @@ def render_dashboard(theme: str = "light") -> html.Div:
     trend = dash_data.get("recent_trend", [])
 
     is_dark = theme == "dark"
-    emerald = "#34D399" if is_dark else "#059669"
-    indigo = "#818CF8" if is_dark else "#4F46E5"
-    cyan = "#22D3EE" if is_dark else "#0284C7"
+    actual_col = "#E7D8C9" if is_dark else "#1C1917"
+    actual_fill = "rgba(231, 216, 201, 0.09)" if is_dark else "rgba(28, 25, 23, 0.06)"
+    normal_bar = "#D6C3B3" if is_dark else "#3F3530"
+    warn_bar = "#F48C16" if is_dark else "#D97706"
+    anom_bar = "#EF4444" if is_dark else "#DC2626"
+    indigo = "#F48C16" if is_dark else "#BC4A0F"
+    cyan = "#FAAF33" if is_dark else "#DA670C"
 
     # Build fast dict-serialized Plotly charts (eliminates per-visit schema rebuilding cost)
     avp_traces: list[dict[str, Any]] = []
@@ -60,10 +66,10 @@ def render_dashboard(theme: str = "light") -> html.Div:
                 "y": [r["actual_moisture"] for r in matched],
                 "mode": "lines+markers",
                 "name": "Actual Lab (%)",
-                "line": {"color": emerald, "width": 3, "shape": "spline", "smoothing": 0.65},
-                "marker": {"size": 6, "color": emerald},
+                "line": {"color": actual_col, "width": 3, "shape": "spline", "smoothing": 0.65},
+                "marker": {"size": 6, "color": actual_col},
                 "fill": "tozeroy",
-                "fillcolor": "rgba(16, 185, 129, 0.10)",
+                "fillcolor": actual_fill,
             }
         )
         avp_traces.append(
@@ -89,9 +95,9 @@ def render_dashboard(theme: str = "light") -> html.Div:
                     "y": [s["actual"] for s in series],
                     "mode": "lines",
                     "name": "Actual Lab (%)",
-                    "line": {"color": emerald, "width": 2.6, "shape": "spline"},
+                    "line": {"color": actual_col, "width": 2.6, "shape": "spline"},
                     "fill": "tozeroy",
-                    "fillcolor": "rgba(16, 185, 129, 0.10)",
+                    "fillcolor": actual_fill,
                 }
             )
             avp_traces.append(
@@ -115,7 +121,7 @@ def render_dashboard(theme: str = "light") -> html.Div:
                 "type": "bar",
                 "x": ["Normal", "IQR Warn", "IsoForest"],
                 "y": [latest_anom["normal_records"], latest_anom["iqr_anomalies"], latest_anom["iforest_anomalies"]],
-                "marker": {"color": [emerald, "#F59E0B", "#F43F5E"]},
+                "marker": {"color": [normal_bar, warn_bar, anom_bar]},
                 "width": 0.5,
             }
         ]
@@ -137,7 +143,7 @@ def render_dashboard(theme: str = "light") -> html.Div:
                 "name": "Predicted (%)",
                 "line": {"color": cyan, "width": 2.8, "shape": "spline", "smoothing": 0.65},
                 "marker": {"size": 5, "color": cyan},
-                "fillcolor": "rgba(6, 182, 212, 0.14)",
+                "fillcolor": "rgba(244, 140, 22, 0.15)" if is_dark else "rgba(218, 103, 12, 0.14)",
             }
         ]
         if trend
@@ -148,29 +154,45 @@ def render_dashboard(theme: str = "light") -> html.Div:
     trend_layout["yaxis"] = {**trend_layout["yaxis"], "title": {"text": "Moisture (%)"}}
     fig_trend = {"data": trend_traces, "layout": trend_layout}
 
-    # Dataset Summary rows
+    # Dataset Summary rows (Built-in + Uploaded)
+    all_ds = list_all_datasets()
+    uploaded_ds = [d for d in all_ds if d["is_uploaded"]]
     ds_rows = []
-    for ds_id, spec in DATASET_SPECS.items():
-        try:
-            _, meta = load_dataset_dataframe(ds_id)
-            avail = True
-            recs = meta["records"]
-            cols = meta["columns"]
-        except Exception:
-            avail = False
-            recs = spec["expected_records"]
-            cols = spec["expected_columns"]
+    for d in all_ds:
+        if not d["is_uploaded"]:
+            spec = DATASET_SPECS[d["dataset_id"]]
+            try:
+                _, meta = load_dataset_dataframe(d["dataset_id"])
+                avail = True
+                recs = meta["records"]
+                cols = meta["columns"]
+            except Exception:
+                avail = False
+                recs = spec["expected_records"]
+                cols = spec["expected_columns"]
+            mae_str = str(spec["historical_iqr_metrics"]["mae"])
+            lbl = spec["name"]
+            badge = status_badge("green" if avail else "red", "Ready" if avail else "Missing")
+        else:
+            recs = d["records"]
+            cols = d["columns"]
+            mae_str = "Lab" if d.get("has_actual_moisture") else "Blind"
+            lbl = d["filename"] if len(d["filename"]) <= 22 else f"{d['filename'][:13]}…{d['filename'][-7:]}"
+            badge = status_badge("cyan", "Uploaded")
+
         ds_rows.append(
             html.Tr(
                 [
-                    html.Td(spec["name"], style={"fontWeight": 600}),
+                    html.Td(lbl, style={"fontWeight": 600}),
                     html.Td(f"{recs:,}", className="sdp-mono", style={"textAlign": "right"}),
                     html.Td(str(cols), className="sdp-mono", style={"textAlign": "right"}),
-                    html.Td(str(spec["historical_iqr_metrics"]["mae"]), className="sdp-mono", style={"textAlign": "right"}),
-                    html.Td(status_badge("green" if avail else "red", "Ready" if avail else "Missing"), style={"textAlign": "right"}),
+                    html.Td(mae_str, className="sdp-mono", style={"textAlign": "right"}),
+                    html.Td(badge, style={"textAlign": "right"}),
                 ]
             )
         )
+
+    drift_preview = analyze_sensor_drift("dataset2", "combined", window_size=40, ewma_lambda=0.22)["summary"]
 
     golden_status = latest_golden["overall_status"] if latest_golden else "Not Evaluated"
     golden_accent = (
@@ -193,6 +215,40 @@ def render_dashboard(theme: str = "light") -> html.Div:
     return html.Div(
         className="d-flex flex-column gap-4",
         children=[
+            # OPTION 4 + OPTION 2 TOP WORKBENCH TELEMETRY STRIP (SCANNABLE PRECISION)
+            html.Div(
+                className="sdp-bench-strip sdp-stagger-1",
+                children=[
+                    micro_metric_cell(
+                        "Latest Prediction",
+                        f"{latest_val:.2f}%" if latest_val is not None else "—",
+                        f"Golden: {golden_status}",
+                        "indigo",
+                        "bi-droplet-fill",
+                    ),
+                    micro_metric_cell(
+                        "Anomaly Screen",
+                        f"{latest_anom['anomaly_percentage']}%" if latest_anom else "Ready",
+                        f"{latest_anom['anomalous_records']} flagged · IQR + IsoForest" if latest_anom else "Baseline active",
+                        "orange" if latest_anom and latest_anom["anomalous_records"] > 0 else "green",
+                        "bi-shield-check",
+                    ),
+                    micro_metric_cell(
+                        "Early Drift SPC",
+                        f"{drift_preview['critical_count']} Critical",
+                        f"{drift_preview['early_warning_count']} early warn · {drift_preview['stable_count']} stable",
+                        "red" if drift_preview["critical_count"] > 0 else "orange" if drift_preview["early_warning_count"] > 0 else "green",
+                        "bi-soundwave",
+                    ),
+                    micro_metric_cell(
+                        "Studio Datasets",
+                        f"{len(all_ds)} Loaded",
+                        f"{len(uploaded_ds)} uploaded · 3 historical · Press Ctrl+K",
+                        "cyan",
+                        "bi-database-check",
+                    ),
+                ],
+            ),
             # ROW 1: Panoramic Moisture Showcase + Cloud Overview Grid
             dbc.Row(
                 className="g-4 align-items-stretch sdp-stagger-1",
@@ -207,7 +263,7 @@ def render_dashboard(theme: str = "light") -> html.Div:
                                     children=[
                                         html.Span(
                                             [
-                                                html.Span(className="sdp-pulse-dot me-2", style={"background": "#34D399"}),
+                                                html.Span(className="sdp-pulse-dot me-2", style={"background": "#FDE68A"}),
                                                 "Live Spray Dryer SDP1 Telemetry",
                                             ],
                                             className="px-3 py-1 rounded-pill d-inline-flex align-items-center",
@@ -260,7 +316,7 @@ def render_dashboard(theme: str = "light") -> html.Div:
                                             id={"type": "nav-jump", "page": "predict"},
                                             size="sm",
                                             className="rounded-pill px-3 py-2 fw-bold border-0",
-                                            style={"background": "#FFFFFF", "color": "#3730A3", "boxShadow": "0 8px 20px rgba(0,0,0,0.18)"},
+                                            style={"background": "#FFFFFF", "color": "#8C2D0F", "boxShadow": "0 8px 20px rgba(0,0,0,0.18)"},
                                         ),
                                         dbc.Button(
                                             [html.I(className="bi bi-cloud-arrow-up me-2"), "Upload Batch"],
@@ -377,10 +433,11 @@ def render_dashboard(theme: str = "light") -> html.Div:
                                     ),
                                     html.Div(
                                         className="table-responsive",
+                                        style={"maxHeight": "260px", "overflowY": "auto"},
                                         children=html.Table(
                                             className="sdp-table sdp-table-compact",
                                             children=[
-                                                html.Thead(html.Tr([html.Th("Dataset"), html.Th("Rows", style={"textAlign": "right"}), html.Th("Cols", style={"textAlign": "right"}), html.Th("MAE", style={"textAlign": "right"}), html.Th("State", style={"textAlign": "right"})])),
+                                                html.Thead(html.Tr([html.Th("Dataset"), html.Th("Rows", style={"textAlign": "right"}), html.Th("Cols", style={"textAlign": "right"}), html.Th("MAE / Type", style={"textAlign": "right"}), html.Th("State", style={"textAlign": "right"})])),
                                                 html.Tbody(ds_rows),
                                             ],
                                         ),
@@ -834,7 +891,7 @@ def render_golden_batch_page(theme: str = "light") -> html.Div:
                                 className="d-flex flex-wrap justify-content-between align-items-center gap-2",
                                 children=[
                                     status_badge("blue", "Target Moisture 4.77%"),
-                                    dbc.Button("Select Max Moisture Profile", id="gb-select-max", color="info", size="sm", className="rounded-pill px-3 fw-semibold text-white"),
+                                    dbc.Button("Select Max Moisture Profile", id="gb-select-max", size="sm", className="rounded-pill px-3 fw-semibold text-white border-0", style={"background": "linear-gradient(135deg, #B45309 0%, #D97706 100%)"}),
                                 ],
                             ),
                             sys_tag="Profile 02",
@@ -857,7 +914,7 @@ def render_golden_batch_page(theme: str = "light") -> html.Div:
                     dbc.Button("Load Dataset 1 Sample", id="gb-sample-ds1", size="sm", color="secondary", outline=True, className="rounded-pill px-3"),
                     dbc.Button("Load Dataset 2 Sample", id="gb-sample-ds2", size="sm", color="secondary", outline=True, className="rounded-pill px-3"),
                     dbc.Button("Load Economic Targets", id="gb-target-econ", size="sm", color="primary", outline=True, className="rounded-pill px-3"),
-                    dbc.Button("Load Max Moisture Targets", id="gb-target-max", size="sm", color="info", outline=True, className="rounded-pill px-3"),
+                    dbc.Button("Load Max Moisture Targets", id="gb-target-max", size="sm", color="warning", outline=True, className="rounded-pill px-3"),
                 ],
             ),
             dcc.Store(id="gb-active-state", data={"profile_id": "economic", "features": init_feats, "label": src_label}),
@@ -888,7 +945,7 @@ def build_golden_eval_view(features: dict[str, Any], profile_id: str, label: str
                         html.Div(
                             style={"position": "relative", "height": "8px", "borderRadius": "999px", "background": "rgba(148,163,184,0.24)", "minWidth": "120px"},
                             children=[
-                                html.Div(style={"position": "absolute", "top": 0, "bottom": 0, "left": "10%", "right": "10%", "borderRadius": "999px", "background": "linear-gradient(90deg, rgba(16,185,129,0.32), rgba(6,182,212,0.32))"}),
+                                html.Div(style={"position": "absolute", "top": 0, "bottom": 0, "left": "10%", "right": "10%", "borderRadius": "999px", "background": "linear-gradient(90deg, rgba(188,74,15,0.28), rgba(244,140,22,0.34))"}),
                                 html.Span(style={"position": "absolute", "top": "-3px", "left": f"{pct:.1f}%", "transform": "translateX(-50%)", "width": "14px", "height": "14px", "borderRadius": "50%", "background": dot_color, "border": "2px solid #fff"})
                                 if actual is not None
                                 else None,
@@ -982,8 +1039,8 @@ def build_drift_chart(drift_res: dict[str, Any], selected_key: str | None = None
     sdata = series_map[key]
     meta_row = next((s for s in sensors if s["key"] == key), None)
     status = meta_row["status"] if meta_row else "Stable"
-    ewma_color = "#F43F5E" if status == "Critical Drift" else "#F59E0B" if status == "Early Warning" else ("#06B6D4" if theme == "light" else "#38BDF8")
-    raw_color = "rgba(99,102,241,0.42)" if theme == "light" else "rgba(148,163,184,0.45)"
+    ewma_color = "#F43F5E" if status == "Critical Drift" else "#F59E0B" if status == "Early Warning" else ("#BC4A0F" if theme == "light" else "#F48C16")
+    raw_color = "rgba(188,74,15,0.34)" if theme == "light" else "rgba(250,175,51,0.42)"
 
     x_vals = list(range(1, len(sdata["ewma"]) + 1))
     fig = go.Figure()
@@ -993,7 +1050,7 @@ def build_drift_chart(drift_res: dict[str, Any], selected_key: str | None = None
         fig.add_hrect(
             y0=gmin,
             y1=gmax,
-            fillcolor="rgba(16,185,129,0.09)",
+            fillcolor="rgba(244,140,22,0.08)" if theme == "dark" else "rgba(188,74,15,0.07)",
             line_width=0,
             annotation_text="Golden Window",
             annotation_position="top left",
@@ -1220,3 +1277,95 @@ def render_drift_page(theme: str = "light") -> html.Div:
             dcc.Loading(html.Div(id="drift-results-area", children=build_drift_view(initial_res, theme))),
         ],
     )
+
+
+def build_live_inspector_content() -> list[Any]:
+    """Build real-time telemetry pulse cards for the collapsible right inspector drawer."""
+    dash_data = get_dashboard_summary()
+    latest_pred = dash_data.get("latest_prediction")
+    latest_anom = dash_data.get("latest_anomaly_run")
+    all_ds = list_all_datasets()
+    uploaded = [d for d in all_ds if d["is_uploaded"]]
+
+    drift = analyze_sensor_drift("dataset2", "combined", window_size=40, ewma_lambda=0.22)
+    d_sum = drift["summary"]
+    top_alerts = [s for s in drift["sensors"] if s["status"] != "Stable"][:3]
+
+    pred_val = f"{latest_pred['predicted_moisture']:.3f}%" if latest_pred else "No run yet"
+    pred_sub = (
+        f"{latest_pred['model_id'].replace('moisture_', '')} · {latest_pred.get('golden_status') or 'Evaluated'}"
+        if latest_pred
+        else "Run Moisture Prediction"
+    )
+    anom_val = f"{latest_anom['anomaly_percentage']}% flagged" if latest_anom else "No scan yet"
+    anom_sub = (
+        f"{latest_anom['anomalous_records']:,} of {latest_anom['total_records']:,} records"
+        if latest_anom
+        else "Open Anomalies to scan"
+    )
+
+    alert_nodes = [
+        html.Div(
+            className="p-2 rounded-3 mb-2",
+            style={"background": "var(--card-bg-soft)", "border": "1px solid var(--border-subtle)"},
+            children=[
+                html.Div(
+                    className="d-flex justify-content-between align-items-center gap-2",
+                    children=[
+                        html.Span(s["label"], className="fw-semibold", style={"fontSize": "12px"}),
+                        status_badge("red" if s["status"] == "Critical Drift" else "orange", f"Z={s['ewma_z']:+.1f}"),
+                    ],
+                ),
+                html.Div(s["diagnostic_hint"], style={"fontSize": "11px", "color": "var(--text-muted)", "marginTop": "4px"}),
+            ],
+        )
+        for s in top_alerts
+    ] or [html.Div("All 21 continuous SCADA tags sit inside EWMA bounds.", className="small text-muted")]
+
+    return [
+        micro_metric_cell("Latest Moisture", pred_val, pred_sub, "indigo", "bi-droplet-fill"),
+        micro_metric_cell(
+            "Latest Anomaly Scan",
+            anom_val,
+            anom_sub,
+            "orange" if latest_anom and latest_anom["anomalous_records"] > 0 else "green",
+            "bi-shield-exclamation",
+        ),
+        html.Div(
+            className="p-3 rounded-4",
+            style={"border": "1px solid var(--border-subtle)", "background": "var(--card-bg-soft)"},
+            children=[
+                html.Div(
+                    className="d-flex justify-content-between align-items-center mb-2",
+                    children=[
+                        html.Span("Top EWMA Drift Signals", className="fw-bold", style={"fontSize": "12.5px"}),
+                        status_badge("red" if d_sum["critical_count"] > 0 else "green", f"{d_sum['critical_count']} Crit · {d_sum['early_warning_count']} Warn"),
+                    ],
+                ),
+                *alert_nodes,
+            ],
+        ),
+        html.Div(
+            className="p-3 rounded-4",
+            style={"border": "1px solid var(--border-subtle)", "background": "var(--card-bg-soft)"},
+            children=[
+                html.Div("Registered Datasets", className="fw-bold mb-2", style={"fontSize": "12.5px"}),
+                html.Div(f"{len(uploaded)} uploaded · 3 historical sources ready across studio.", style={"fontSize": "11.5px", "color": "var(--text-muted)"}),
+                html.Div(
+                    className="d-flex flex-wrap gap-1 mt-2",
+                    children=[
+                        status_badge("cyan" if d["is_uploaded"] else "indigo", d["filename"][:20] + ("…" if len(d["filename"]) > 20 else ""))
+                        for d in all_ds[:5]
+                    ],
+                ),
+            ],
+        ),
+        html.Div(
+            className="d-flex flex-column gap-2 mt-1",
+            children=[
+                dbc.Button([html.I(className="bi bi-stars me-2"), "Open Predict Workspace"], id={"type": "cmd-jump", "page": "predict", "idx": "insp-pred"}, size="sm", className="sdp-btn-aurora w-100"),
+                dbc.Button([html.I(className="bi bi-soundwave me-2"), "Inspect Early Drift"], id={"type": "cmd-jump", "page": "drift", "idx": "insp-drift"}, size="sm", color="secondary", outline=True, className="rounded-pill w-100 fw-semibold"),
+                dbc.Button([html.I(className="bi bi-clock-history me-2"), "View Prediction History"], id={"type": "cmd-jump", "page": "history", "idx": "insp-hist"}, size="sm", color="secondary", outline=True, className="rounded-pill w-100 fw-semibold"),
+            ],
+        ),
+    ]

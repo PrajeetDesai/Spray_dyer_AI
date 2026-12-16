@@ -23,33 +23,60 @@ NAV_ITEMS = [
 
 def plotly_layout_theme(theme: str = "light", height: int = 290) -> dict[str, Any]:
     is_dark = theme == "dark"
+    axis_tick = "#E7D8C9" if is_dark else "#3F3530"
+    title_col = "#FFFFFF" if is_dark else "#1C1917"
+    spike_col = "rgba(244, 140, 22, 0.55)" if is_dark else "rgba(188, 74, 15, 0.45)"
     return {
         "template": "plotly_dark" if is_dark else "plotly_white",
         "paper_bgcolor": "rgba(0,0,0,0)",
         "plot_bgcolor": "rgba(0,0,0,0)",
         "font": {
-            "color": "#E2E8F0" if is_dark else "#1E293B",
+            "color": title_col,
             "family": "Inter, Plus Jakarta Sans, sans-serif",
             "size": 12,
         },
         "height": height,
         "margin": {"l": 48, "r": 18, "t": 28, "b": 40},
         "xaxis": {
-            "gridcolor": "rgba(255,255,255,0.06)" if is_dark else "rgba(15,23,42,0.06)",
+            "gridcolor": "rgba(255,255,255,0.08)" if is_dark else "rgba(28,25,23,0.07)",
+            "tickfont": {"color": axis_tick},
+            "title": {"font": {"color": title_col}},
+            "spikecolor": spike_col,
+            "spikethickness": 1.2,
             "zeroline": False,
         },
         "yaxis": {
-            "gridcolor": "rgba(255,255,255,0.06)" if is_dark else "rgba(15,23,42,0.06)",
+            "gridcolor": "rgba(255,255,255,0.08)" if is_dark else "rgba(28,25,23,0.07)",
+            "tickfont": {"color": axis_tick},
+            "title": {"font": {"color": title_col}},
+            "spikecolor": spike_col,
+            "spikethickness": 1.2,
             "zeroline": False,
         },
         "hovermode": "x unified",
-        "legend": {"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1},
+        "hoverlabel": {
+            "bgcolor": "#1C1715" if is_dark else "#FFFFFF",
+            "bordercolor": "#F48C16" if is_dark else "#BC4A0F",
+            "font": {
+                "color": "#FFFFFF" if is_dark else "#1C1917",
+                "family": "Inter, Plus Jakarta Sans, sans-serif",
+                "size": 12.5,
+            },
+        },
+        "legend": {
+            "orientation": "h",
+            "yanchor": "bottom",
+            "y": 1.02,
+            "xanchor": "right",
+            "x": 1,
+            "font": {"color": title_col},
+        },
     }
 
 
 def moisture_arc_gauge(value: float | None, theme: str = "light") -> dict[str, Any]:
     val = float(value) if value is not None else 3.5
-    bar_color = "#34D399" if 3.0 <= val <= 4.0 else "#FBBF24" if val <= 4.77 else "#FB7185"
+    bar_color = "#FFF7ED" if 3.0 <= val <= 4.0 else "#FDE68A" if val <= 4.77 else "#FCA5A5"
     fig = go.Figure(
         go.Indicator(
             mode="gauge+number",
@@ -61,9 +88,9 @@ def moisture_arc_gauge(value: float | None, theme: str = "light") -> dict[str, A
                 "bgcolor": "rgba(255,255,255,0.14)",
                 "borderwidth": 0,
                 "steps": [
-                    {"range": [2.0, 3.0], "color": "rgba(251, 191, 36, 0.24)"},
-                    {"range": [3.0, 4.0], "color": "rgba(52, 211, 153, 0.30)"},
-                    {"range": [4.0, 5.5], "color": "rgba(251, 113, 133, 0.28)"},
+                    {"range": [2.0, 3.0], "color": "rgba(250, 175, 51, 0.28)"},
+                    {"range": [3.0, 4.0], "color": "rgba(255, 247, 237, 0.36)"},
+                    {"range": [4.0, 5.5], "color": "rgba(185, 28, 28, 0.44)"},
                 ],
                 "threshold": {"line": {"color": "#FFFFFF", "width": 2.5}, "thickness": 0.8, "value": 4.77},
             },
@@ -96,8 +123,8 @@ def micro_metric_cell(label: str, value: str, sub: str, accent: str = "green", i
         "green": ("#10B981", "rgba(16, 185, 129, 0.14)"),
         "orange": ("#F59E0B", "rgba(245, 158, 11, 0.14)"),
         "red": ("#F43F5E", "rgba(244, 63, 94, 0.14)"),
-        "indigo": ("#6366F1", "rgba(99, 102, 241, 0.14)"),
-        "blue": ("#0EA5E9", "rgba(14, 165, 233, 0.14)"),
+        "indigo": ("var(--accent-indigo)", "rgba(188, 74, 15, 0.13)"),
+        "blue": ("var(--accent-blue)", "rgba(218, 103, 12, 0.14)"),
     }
     fg, bg = tone_map.get(accent, tone_map["indigo"])
     return html.Div(
@@ -130,9 +157,9 @@ def micro_metric_cell(label: str, value: str, sub: str, accent: str = "green", i
 
 def kpi_card(title: str, value: str, subtitle: str, icon_cls: str, accent: str = "blue") -> html.Div:
     palette = {
-        "blue": ("#2563EB", "rgba(37, 99, 235, 0.14)"),
-        "cyan": ("#06B6D4", "rgba(6, 182, 212, 0.14)"),
-        "indigo": ("#6366F1", "rgba(99, 102, 241, 0.14)"),
+        "blue": ("var(--accent-blue)", "rgba(218, 103, 12, 0.14)"),
+        "cyan": ("var(--accent-cyan)", "rgba(244, 140, 22, 0.15)"),
+        "indigo": ("var(--accent-indigo)", "rgba(188, 74, 15, 0.13)"),
         "green": ("#10B981", "rgba(16, 185, 129, 0.14)"),
         "orange": ("#F59E0B", "rgba(245, 158, 11, 0.14)"),
         "red": ("#F43F5E", "rgba(244, 63, 94, 0.14)"),

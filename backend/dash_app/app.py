@@ -23,6 +23,7 @@ from ..ml_service import (
     extract_canonical_row,
     extract_timestamp,
     get_dataset_dropdown_options,
+    list_all_datasets,
     load_dataset_dataframe,
     model_registry,
     parse_uploaded_tabular_file,
@@ -35,6 +36,7 @@ from .pages_core import (
     build_drift_view,
     build_feature_inputs,
     build_golden_eval_view,
+    build_live_inspector_content,
     build_soft_sensor_inputs,
     render_anomaly_page,
     render_dashboard,
@@ -184,12 +186,12 @@ def create_dash_app() -> dash.Dash:
   <head>
     {%metas%}
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#EEF4FB" />
+    <meta name="theme-color" content="#BC4A0F" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Spray Dryer AI" />
     <title>{%title%}</title>
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="icon" type="image/svg+xml" href="/static/icons/spray-dryer-logo.svg" />
+    <link rel="icon" type="image/svg+xml" href="/static/icons/spray-dryer-logo.svg?v=4" />
     <link rel="apple-touch-icon" href="/static/icons/icon-192.png" />
     {%css%}
   </head>
@@ -205,6 +207,13 @@ def create_dash_app() -> dash.Dash:
             navigator.serviceWorker.register('/sw.js').catch(function(){});
           });
         }
+        document.addEventListener('keydown', function(e) {
+          if ((e.ctrlKey || e.metaKey) && e.key && e.key.toLowerCase() === 'k') {
+            e.preventDefault();
+            var btn = document.getElementById('cmd-open-btn');
+            if (btn) btn.click();
+          }
+        });
       </script>
     </footer>
   </body>
@@ -242,45 +251,68 @@ def create_dash_app() -> dash.Dash:
                 dcc.Store(id="store-rendered-sig", data={"dashboard": "light:0"}),
                 dcc.Store(id="store-stale-pages", data={"ver": 0, "stale": []}),
                 dcc.Store(id="store-hydrate-req", data=None),
-                # GPU-composited Background Artwork & Scrim (Zero left sidebar/dock)
+                dcc.Store(id="store-inspector-open", data=False),
+                # GPU-composited Background Artwork & Scrim (Zero left sidebar)
                 html.Div(className="sdp-bg-layer"),
                 html.Div(className="sdp-bg-scrim"),
-                # Fixed Full-Width Top Navigation Bar (Only Menu in App)
+                # Fixed 3-Island Floating Split Header (Option 2 + Option 3 + Option 4)
                 html.Header(
                     className="sdp-topnav-wrap",
                     children=html.Nav(
-                        className="sdp-top-capsule",
+                        className="sdp-header-islands",
                         children=[
-                            # Unique Spray Dryer AI SVG Logo immediately before App Name
+                            # Island 1: Unique Spray Dryer AI Logo + App Brand
                             html.Div(
-                                className="sdp-brand-pill",
-                                children=[
-                                    html.Img(
-                                        src="/static/icons/spray-dryer-logo.svg",
-                                        alt="Spray Dryer AI Logo",
-                                        className="sdp-brand-logo",
-                                    ),
-                                    html.Div(
-                                        children=[
-                                            html.Div("Spray Dryer AI", className="sdp-display sdp-brand-title", style={"fontSize": "15px", "fontWeight": 800, "lineHeight": 1.1, "whiteSpace": "nowrap"}),
-                                            html.Div("SDP1 Cloud Studio", className="d-none d-xl-block", style={"fontSize": "10.5px", "color": "var(--text-muted)"}),
-                                        ]
-                                    ),
-                                ],
+                                className="sdp-island sdp-island-brand",
+                                children=html.Div(
+                                    className="sdp-brand-pill",
+                                    children=[
+                                        html.Img(
+                                            src="/static/icons/spray-dryer-logo.svg?v=4",
+                                            alt="Spray Dryer AI Logo",
+                                            className="sdp-brand-logo",
+                                        ),
+                                        html.Div(
+                                            children=[
+                                                html.Div("Spray Dryer AI", className="sdp-display sdp-brand-title", style={"fontSize": "15.5px", "fontWeight": 800, "lineHeight": 1.1, "whiteSpace": "nowrap"}),
+                                                html.Div("SDP1 Workbench", className="d-none d-xl-block", style={"fontSize": "11px", "color": "var(--text-muted)"}),
+                                            ]
+                                        ),
+                                    ],
+                                ),
                             ),
-                            # Horizontal Top Pill Navigation Rail
-                            html.Div(top_nav_pills, className="sdp-pill-rail"),
-                            # Utility Status & Theme Switch
+                            # Island 2: Center Segmented Crystal Navigation Rail
                             html.Div(
-                                className="d-flex align-items-center gap-2 flex-shrink-0",
+                                className="sdp-island sdp-island-nav",
+                                children=html.Div(top_nav_pills, className="sdp-pill-rail"),
+                            ),
+                            # Island 3: Command Search (Ctrl+K), Live Ready, Inspector Drawer & Theme
+                            html.Div(
+                                className="sdp-island sdp-island-tools",
                                 children=[
+                                    html.Button(
+                                        [
+                                            html.I(className="bi bi-search"),
+                                            html.Span("Search", className="d-none d-xl-inline"),
+                                            html.Span("Ctrl K", className="sdp-kbd d-none d-xxl-inline"),
+                                        ],
+                                        id="cmd-open-btn",
+                                        className="sdp-util-btn",
+                                        title="Quick Command Palette (Ctrl+K)",
+                                    ),
                                     html.Div(
                                         className="d-none d-xxl-inline-flex align-items-center gap-2 px-3 py-1 rounded-pill",
-                                        style={"background": "rgba(16,185,129,0.12)", "border": "1px solid rgba(16,185,129,0.28)", "fontSize": "11.5px", "fontWeight": 600, "color": "var(--accent-emerald)"},
+                                        style={"background": "rgba(188,74,15,0.12)", "border": "1px solid rgba(244,140,22,0.30)", "fontSize": "11.5px", "fontWeight": 700, "color": "var(--accent-indigo)"},
                                         children=[
-                                            html.Span(className="sdp-pulse-dot", style={"background": "var(--accent-emerald)"}),
-                                            html.Span("3/3 Models Ready"),
+                                            html.Span(className="sdp-pulse-dot", style={"background": "var(--accent-indigo)"}),
+                                            html.Span("3/3 Ready"),
                                         ],
+                                    ),
+                                    html.Button(
+                                        [html.I(className="bi bi-layout-sidebar-inset-reverse"), html.Span("Pulse", className="d-none d-lg-inline")],
+                                        id="inspector-toggle-btn",
+                                        className="sdp-util-btn",
+                                        title="Toggle Live Telemetry Inspector",
                                     ),
                                     html.Button(
                                         id="theme-toggle-btn",
@@ -291,6 +323,61 @@ def create_dash_app() -> dash.Dash:
                             ),
                         ],
                     ),
+                ),
+                # Collapsible Right-Side Live Telemetry Inspector Drawer (Option 4)
+                html.Aside(
+                    id="inspector-drawer",
+                    className="sdp-inspector-drawer",
+                    children=[
+                        html.Div(
+                            className="sdp-card-header",
+                            children=[
+                                html.Div(
+                                    [
+                                        html.Div("LIVE PULSE", className="sdp-eyebrow-pill mb-1"),
+                                        html.Div("Telemetry Inspector", className="sdp-display fw-bold", style={"fontSize": "15px"}),
+                                    ]
+                                ),
+                                html.Button(
+                                    html.I(className="bi bi-x-lg"),
+                                    id="inspector-close-btn",
+                                    className="sdp-util-btn",
+                                    style={"padding": "5px 9px"},
+                                    title="Close Inspector",
+                                ),
+                            ],
+                        ),
+                        html.Div(id="inspector-body", className="sdp-inspector-body", children=build_live_inspector_content()),
+                    ],
+                ),
+                # Global Ctrl+K Command Palette Modal (Option 4)
+                dbc.Modal(
+                    id="cmd-palette-modal",
+                    is_open=False,
+                    size="lg",
+                    className="sdp-cmd-modal",
+                    children=[
+                        html.Div(
+                            className="p-3",
+                            style={"borderBottom": "1px solid var(--border-subtle)"},
+                            children=dbc.InputGroup(
+                                [
+                                    dbc.InputGroupText(html.I(className="bi bi-search"), className="bg-transparent border-0"),
+                                    dbc.Input(
+                                        id="cmd-search-input",
+                                        placeholder="Jump to workspace, dataset, or SDP1 sensor tag (e.g. Drift, 364DPTB, BD, Upload)...",
+                                        autofocus=True,
+                                        className="border-0 shadow-none bg-transparent",
+                                    ),
+                                ]
+                            ),
+                        ),
+                        html.Div(
+                            id="cmd-results",
+                            className="p-3",
+                            style={"maxHeight": "380px", "overflowY": "auto"},
+                        ),
+                    ],
                 ),
                 # Full-Width Expanded Workspace with Instant Keep-Alive Panes
                 html.Main(id="workspace-panes", className="sdp-workspace", children=panes),
@@ -346,7 +433,7 @@ def create_dash_app() -> dash.Dash:
     # Zero-latency Client-Side Tab Switch + Conditional Lazy Hydration
     app.clientside_callback(
         """
-        function(navClicks, jumpClicks, theme, curPage, renderedSig, staleInfo) {
+        function(navClicks, jumpClicks, cmdClicks, theme, curPage, renderedSig, staleInfo) {
             var ctx = window.dash_clientside.callback_context;
             var triggered = (ctx && ctx.triggered) ? ctx.triggered : [];
             var targetPage = curPage || 'dashboard';
@@ -405,11 +492,131 @@ def create_dash_app() -> dash.Dash:
         Output("store-hydrate-req", "data"),
         Input({"type": "nav-btn", "page": ALL}, "n_clicks"),
         Input({"type": "nav-jump", "page": ALL}, "n_clicks"),
+        Input({"type": "cmd-jump", "page": ALL, "idx": ALL}, "n_clicks"),
         Input("store-theme-cloud", "data"),
         State("store-page", "data"),
         State("store-rendered-sig", "data"),
         State("store-stale-pages", "data"),
     )
+
+    # Instant Clientside Inspector Drawer Animation
+    app.clientside_callback(
+        """
+        function(isOpen) {
+            return isOpen ? 'sdp-inspector-drawer open' : 'sdp-inspector-drawer';
+        }
+        """,
+        Output("inspector-drawer", "className"),
+        Input("store-inspector-open", "data"),
+    )
+
+    @app.callback(
+        Output("store-inspector-open", "data"),
+        Input("inspector-toggle-btn", "n_clicks"),
+        Input("inspector-close-btn", "n_clicks"),
+        Input({"type": "cmd-jump", "page": ALL, "idx": ALL}, "n_clicks"),
+        State("store-inspector-open", "data"),
+        prevent_initial_call=True,
+    )
+    def toggle_inspector(n_top, n_close, cmd_clicks, cur_open):
+        trig = ctx.triggered_id
+        trig_val = ctx.triggered[0].get("value") if ctx.triggered else None
+        if trig == "inspector-close-btn":
+            return False
+        if isinstance(trig, dict):
+            if str(trig.get("idx", "")).startswith("insp-") and trig_val:
+                return False
+            return no_update
+        return not bool(cur_open) if trig_val else no_update
+
+    @app.callback(
+        Output("inspector-body", "children"),
+        Input("store-inspector-open", "data"),
+        Input("store-stale-pages", "data"),
+        prevent_initial_call=True,
+    )
+    def refresh_inspector_body(is_open, stale_data):
+        if ctx.triggered_id == "store-inspector-open" and not is_open:
+            return no_update
+        return build_live_inspector_content()
+
+    @app.callback(
+        Output("cmd-palette-modal", "is_open"),
+        Output("cmd-search-input", "value"),
+        Input("cmd-open-btn", "n_clicks"),
+        Input({"type": "cmd-jump", "page": ALL, "idx": ALL}, "n_clicks"),
+        State("cmd-palette-modal", "is_open"),
+        prevent_initial_call=True,
+    )
+    def handle_cmd_modal(n_top, cmd_clicks, is_open):
+        trig = ctx.triggered_id
+        trig_val = ctx.triggered[0].get("value") if ctx.triggered else None
+        if isinstance(trig, dict):
+            if trig_val:
+                return False, ""
+            return no_update, no_update
+        return (not bool(is_open), "") if trig_val else (no_update, no_update)
+
+    @app.callback(
+        Output("cmd-results", "children"),
+        Input("cmd-search-input", "value"),
+        Input("cmd-palette-modal", "is_open"),
+    )
+    def update_cmd_results(query: str | None, is_open: bool):
+        q = (query or "").strip().lower()
+        entries: list[tuple[str, str, str, str, str]] = []
+        # 1. Workspaces
+        for item in NAV_ITEMS:
+            entries.append(("Workspace", item["label"], item["short"], item["id"], item["icon"]))
+        # 2. Quick Actions
+        entries.extend(
+            [
+                ("Quick Action", "Live SCADA Soft Sensor (Between-Lab Estimator)", "Predict", "predict", "bi-droplet-half"),
+                ("Quick Action", "Run EWMA Early Sensor Drift Diagnostics", "Drift AI", "drift", "bi-soundwave"),
+                ("Quick Action", "Scan Dataset for IQR + Isolation Forest Anomalies", "Anomalies", "anomaly", "bi-shield-exclamation"),
+                ("Quick Action", "Compare Economic & Max Moisture (4.77%) Profiles", "Golden", "golden-batch", "bi-award"),
+            ]
+        )
+        # 3. Registered Datasets
+        for d in list_all_datasets():
+            tag_lbl = f"{d['records']:,} rows" + (" · Uploaded" if d["is_uploaded"] else " · Built-in")
+            entries.append(("Dataset", d["name"], tag_lbl, "anomaly", "bi-database"))
+        # 4. Canonical SDP1 Parameters
+        for p in CANONICAL_PARAMETERS:
+            entries.append(("Sensor / Tag", f"{p['label']} ({p['tag']})", p["unit"] or p["category"], "upload", "bi-cpu"))
+
+        filtered = [
+            e for e in entries if not q or q in e[1].lower() or q in e[0].lower() or q in e[2].lower()
+        ][:14]
+        if not filtered:
+            return html.Div("No matching workspaces, datasets, or SDP1 sensor tags.", className="small text-muted py-3 text-center")
+
+        return html.Div(
+            className="d-flex flex-column gap-1",
+            children=[
+                html.Button(
+                    className="sdp-cmd-item",
+                    id={"type": "cmd-jump", "page": page_id, "idx": f"cmd-{idx}"},
+                    children=[
+                        html.Div(
+                            className="d-flex align-items-center gap-2",
+                            children=[
+                                html.I(className=f"bi {icon_cls}", style={"color": "var(--accent-indigo)"}),
+                                html.Span(title_txt, className="fw-semibold"),
+                            ],
+                        ),
+                        html.Div(
+                            className="d-flex align-items-center gap-2",
+                            children=[
+                                status_badge("cyan" if kind == "Dataset" else "indigo" if kind == "Workspace" else "grey", kind),
+                                html.Span(sub_txt, className="sdp-mono", style={"fontSize": "11px", "color": "var(--text-muted)"}),
+                            ],
+                        ),
+                    ],
+                )
+                for idx, (kind, title_txt, sub_txt, page_id, icon_cls) in enumerate(filtered)
+            ],
+        )
 
     @app.callback(
         *[Output(f"pane-{pid}", "children") for pid in PAGE_IDS],
@@ -761,9 +968,9 @@ def create_dash_app() -> dash.Dash:
                     y=[p["iforest_score"] for p in res["timeline"]],
                     mode="lines",
                     name="IsoForest Score",
-                    line={"color": "#4F46E5" if t == "light" else "#818CF8", "width": 2.2},
+                    line={"color": "#BC4A0F" if t == "light" else "#F48C16", "width": 2.2},
                     fill="tozeroy",
-                    fillcolor="rgba(79, 70, 229, 0.12)",
+                    fillcolor="rgba(188, 74, 15, 0.12)" if t == "light" else "rgba(244, 140, 22, 0.14)",
                 )
             )
             fig_tl.add_hline(y=0, line_dash="dash", line_color="#F43F5E")

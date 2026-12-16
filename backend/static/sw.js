@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sdp1-spray-dryer-v3';
+const CACHE_NAME = 'sdp1-spray-dryer-v6';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
