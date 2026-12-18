@@ -1,4 +1,4 @@
-# Spray Dryer AI — SDP1 Cloud Analytics & Optimization Studio
+# Spray Dryer AI — SDP-AI Cloud Analytics & Optimization Studio
 
 A full-stack **Python (FastAPI + Plotly Dash)** intelligent process analytics platform for **Milk Spray Dryer (SDP1)** operations. It combines ExtraTrees ensemble moisture forecasting with 95% confidence bounds, a continuous-sensor-only between-lab soft sensor, EWMA early sensor drift warning, IQR + Isolation Forest anomaly detection, and Golden Batch advisory benchmarking—without any Node.js or TypeScript build pipeline.
 
